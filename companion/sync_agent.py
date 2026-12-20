@@ -144,8 +144,8 @@ def format_gold(copper: int) -> str:
 # Tray Icon Rendering (Online / Offline / Syncing Badges)
 # -----------------------------------------------------------------------------
 
-def create_tray_icon_image(status: str = "online", size: int = 64, show_dot: bool = True):
-    """Creates a crisp ForeverAH 'FAH' tray icon with a live connection status dot."""
+def create_tray_icon_image(status: str = "online", size: int = 64):
+    """Creates a crisp ForeverAH tray icon with a live connection status dot."""
     if Image is None or ImageDraw is None:
         return None
 
@@ -153,76 +153,44 @@ def create_tray_icon_image(status: str = "online", size: int = 64, show_dot: boo
     draw = ImageDraw.Draw(img)
 
     # Dark slate circular badge with sky-blue rim
-    pad = max(2, size // 32)
+    pad = 2
     draw.ellipse(
         [pad, pad, size - pad - 1, size - pad - 1],
         fill=(15, 23, 42, 255),
         outline=(56, 189, 248, 255),
-        width=max(2, size // 18),
+        width=max(2, size // 16),
     )
 
-    # Bold golden "FAH" monogram built from geometric bars (no font dependency)
+    # Bold golden "F" monogram built from geometric bars (no font dependency)
     gold = (250, 204, 21, 255)
-    t = max(2, int(size * 0.055))   # stroke thickness
-    y_top = int(size * 0.34)
-    y_bot = int(size * 0.66)
-    y_mid = int(size * 0.49)
+    x0 = int(size * 0.30)
+    y0 = int(size * 0.22)
+    bar_w = max(4, int(size * 0.12))
+    # Vertical stem
+    draw.rectangle([x0, y0, x0 + bar_w, int(size * 0.78)], fill=gold)
+    # Top bar
+    draw.rectangle([x0, y0, int(size * 0.72), y0 + bar_w], fill=gold)
+    # Middle bar
+    ym = int(size * 0.46)
+    draw.rectangle([x0, ym, int(size * 0.64), ym + bar_w], fill=gold)
 
-    # Letter "F" (left: 0.16 .. 0.34)
-    fx0, fx1 = int(size * 0.16), int(size * 0.34)
-    draw.rectangle([fx0, y_top, fx0 + t, y_bot], fill=gold)
-    draw.rectangle([fx0, y_top, fx1, y_top + t], fill=gold)
-    draw.rectangle([fx0, y_mid, int(size * 0.31), y_mid + t], fill=gold)
-
-    # Letter "A" (center: 0.39 .. 0.60)
-    ax0, ax1 = int(size * 0.39), int(size * 0.60)
-    ax_mid = (ax0 + ax1) / 2.0
-    a_stroke = max(2, int(t * 1.05))
-    draw.polygon(
-        [
-            (ax_mid - a_stroke * 0.55, y_top),
-            (ax_mid + a_stroke * 0.55, y_top),
-            (ax0 + a_stroke * 1.15, y_bot),
-            (ax0, y_bot),
-        ],
-        fill=gold,
+    # Status indicator dot in bottom-right corner
+    dot_colors = {
+        "online": (74, 222, 128, 255),    # Green
+        "offline": (239, 68, 68, 255),    # Red
+        "syncing": (56, 189, 248, 255),   # Sky blue
+        "waiting": (251, 191, 36, 255),   # Amber
+    }
+    dot_color = dot_colors.get(status, dot_colors["waiting"])
+    dot_r = int(size * 0.16)
+    cx = size - dot_r - 3
+    cy = size - dot_r - 3
+    draw.ellipse(
+        [cx - dot_r, cy - dot_r, cx + dot_r, cy + dot_r],
+        fill=dot_color,
+        outline=(15, 23, 42, 255),
+        width=2,
     )
-    draw.polygon(
-        [
-            (ax_mid - a_stroke * 0.55, y_top),
-            (ax_mid + a_stroke * 0.55, y_top),
-            (ax1, y_bot),
-            (ax1 - a_stroke * 1.15, y_bot),
-        ],
-        fill=gold,
-    )
-    ay_bar = int(size * 0.53)
-    draw.rectangle([int(size * 0.425), ay_bar, int(size * 0.565), ay_bar + t], fill=gold)
-
-    # Letter "H" (right: 0.65 .. 0.84)
-    hx0, hx1 = int(size * 0.65), int(size * 0.84)
-    draw.rectangle([hx0, y_top, hx0 + t, y_bot], fill=gold)
-    draw.rectangle([hx1 - t, y_top, hx1, y_bot], fill=gold)
-    draw.rectangle([hx0, y_mid, hx1, y_mid + t], fill=gold)
-
-    if show_dot:
-        # Status indicator dot in bottom-right corner
-        dot_colors = {
-            "online": (74, 222, 128, 255),    # Green
-            "offline": (239, 68, 68, 255),    # Red
-            "syncing": (56, 189, 248, 255),   # Sky blue
-            "waiting": (251, 191, 36, 255),   # Amber
-        }
-        dot_color = dot_colors.get(status, dot_colors["waiting"])
-        dot_r = int(size * 0.14)
-        cx = size - dot_r - max(3, size // 24)
-        cy = size - dot_r - max(3, size // 24)
-        draw.ellipse(
-            [cx - dot_r, cy - dot_r, cx + dot_r, cy + dot_r],
-            fill=dot_color,
-            outline=(15, 23, 42, 255),
-            width=max(2, size // 24),
-        )
     return img
 
 
