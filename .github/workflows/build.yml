@@ -12,8 +12,14 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $url = "https://x-access-token:$($env:GH_TOKEN)@github.com/${{ github.repository }}.git"
+          git clone --depth 1 --branch "${{ github.ref_name }}" $url .
+          git log -1 --oneline
 
       - name: Set up Python 3.13
         uses: actions/setup-python@v5
