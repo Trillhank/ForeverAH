@@ -28,5 +28,8 @@ A lightweight **World of Warcraft: Forever** Auction House price tracker, commun
 | `/fah ruleset <mode>` | Override ruleset (`pvp`, `normal`, `rp`, `rppvp`, `hardcore`, `auto`) |
 | `/fah status` | Show addon version, market key, item count, and sync status |
 
+## Code Signing Policy
+Free code signing for Windows releases is being applied for through [SignPath.io](https://signpath.io/), using a certificate provided by the [SignPath Foundation](https://signpath.org/).
+
 ## License
 Released under the [MIT License](LICENSE).
