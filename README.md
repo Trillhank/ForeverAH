@@ -30,5 +30,3 @@ A lightweight **World of Warcraft: Forever** Auction House price tracker, commun
 
 ## License
 Released under the [MIT License](LICENSE).
-
-*(Developers interested in self-hosting the optional FastAPI backend can see [backend/README.md](backend/README.md).)*

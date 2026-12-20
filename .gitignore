@@ -4,11 +4,8 @@ __pycache__/
 *.pyc
 *.pyo
 
-# Secrets & local backend database (NEVER commit these!)
-backend/.env
-backend/*.db
-backend/*.db-wal
-backend/*.db-shm
+# Private backend server, secrets & local database (NEVER commit these!)
+backend/
 
 # Local companion config, state & logs
 foreverah_config.json
