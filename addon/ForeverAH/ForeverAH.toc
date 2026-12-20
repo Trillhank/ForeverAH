@@ -1,0 +1,11 @@
+## Interface: 16001, 16002, 16003, 11508
+## AllowLoadGameType: camelot, classic, standard
+## Title: ForeverAH
+## Notes: Auction House scanner, 24h/7d/30d price history, community sync, and price high alerts for WoW: Forever.
+## Author: ForeverAH Community
+## Version: 1.2.2
+## SavedVariables: ForeverAHDB
+
+SharedData.lua
+ForeverAH.lua
+ForeverAH_UI.lua

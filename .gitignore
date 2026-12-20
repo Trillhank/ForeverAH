@@ -1,0 +1,26 @@
+# Virtual environments & Python caches
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Secrets & local backend database (NEVER commit these!)
+backend/.env
+backend/*.db
+backend/*.db-wal
+backend/*.db-shm
+
+# Local companion config, state & logs
+foreverah_config.json
+foreverah_agent_state.json
+foreverah_sync.log
+companion/foreverah_config.json
+companion/foreverah_agent_state.json
+companion/foreverah_sync.log
+
+# Build outputs & packaged binaries/archives
+companion/build/
+companion/dist/
+companion/*.spec
+*.exe
+*.zip
