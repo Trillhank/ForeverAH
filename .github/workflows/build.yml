@@ -98,5 +98,10 @@ jobs:
             & gh @args @files
           } else {
             gh release upload $tag @files --repo "${{ github.repository }}" --clobber
+            if ($tag -match "-") {
+              gh release edit $tag --repo "${{ github.repository }}" --draft=false --prerelease
+            } else {
+              gh release edit $tag --repo "${{ github.repository }}" --draft=false
+            }
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
