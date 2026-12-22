@@ -54,6 +54,11 @@ jobs:
             --hidden-import tkinter.scrolledtext `
             sync_agent.py
 
+      - name: Build ForeverAH_Sync_v2.exe (Native C#)
+        working-directory: companion_v2
+        shell: cmd
+        run: call build.bat
+
       - name: Package release bundle
         shell: pwsh
         run: |
@@ -61,20 +66,25 @@ jobs:
           New-Item -ItemType Directory -Force -Path release_stage\ForeverAH | Out-Null
           Copy-Item addon\ForeverAH\* release_stage\ForeverAH\ -Force
           Copy-Item companion\dist\ForeverAH_Sync.exe release_stage\ -Force
+          Copy-Item companion_v2\ForeverAH_Sync_v2.exe release_stage\ -Force
           Compress-Archive -Path release_stage\* -DestinationPath "ForeverAH_Share_$ver.zip" -Force
 
-      - name: Upload built executable artifact
+      - name: Upload built executable artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ForeverAH_Sync-windows
-          path: companion/dist/ForeverAH_Sync.exe
+          path: |
+            companion/dist/ForeverAH_Sync.exe
+            companion_v2/ForeverAH_Sync_v2.exe
 
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: "ForeverAH ${{ github.ref_name }}"
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
             companion/dist/ForeverAH_Sync.exe
+            companion_v2/ForeverAH_Sync_v2.exe
             ForeverAH_Share_${{ github.ref_name }}.zip

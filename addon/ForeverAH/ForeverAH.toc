@@ -3,7 +3,7 @@
 ## Title: ForeverAH
 ## Notes: Auction House scanner, 24h/7d/30d price history, community sync, and price high alerts for WoW: Forever.
 ## Author: ForeverAH Community
-## Version: 1.2.2
+## Version: 0.3-beta
 ## SavedVariables: ForeverAHDB
 
 SharedData.lua

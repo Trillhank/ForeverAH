@@ -5,7 +5,7 @@
 ForeverAH = ForeverAH or {}
 local FAH = ForeverAH
 
-FAH.VERSION = "1.2.2"
+FAH.VERSION = "0.3-beta"
 FAH.SCAN_COOLDOWN = 900         -- 15 minutes (Blizzard ReplicateItems cooldown)
 FAH.SECONDS_24H = 86400
 FAH.SECONDS_7D = 604800
@@ -253,6 +253,22 @@ function FAH:InitDB()
     end
     if ForeverAHDB.autoOpen == nil then
         ForeverAHDB.autoOpen = true
+    end
+    ForeverAHDB.settings = ForeverAHDB.settings or {}
+    if ForeverAHDB.settings.showTooltips == nil then
+        ForeverAHDB.settings.showTooltips = true
+    end
+    if ForeverAHDB.settings.alertBanner == nil then
+        ForeverAHDB.settings.alertBanner = true
+    end
+    if ForeverAHDB.settings.alertSound == nil then
+        ForeverAHDB.settings.alertSound = true
+    end
+    if ForeverAHDB.settings.alertChat == nil then
+        ForeverAHDB.settings.alertChat = true
+    end
+    if ForeverAHDB.settings.promptReloadAfterScan == nil then
+        ForeverAHDB.settings.promptReloadAfterScan = true
     end
 
     local market = self:DetectMarketKey()
@@ -540,6 +556,37 @@ function FAH:FinalizeScan(market, scanTs, aggregated, totalAuctions, buyoutAucti
     self:CheckWatchlistAlerts("local", scanTs)
     self:InvalidateItemListCache(market)
     self:NotifyUIUpdate("scan_complete")
+    self:PromptReloadAfterScan(market, uniqueItems)
+end
+
+function FAH:PromptReloadAfterScan(market, uniqueItems)
+    if not self:GetSetting("promptReloadAfterScan") then
+        return
+    end
+    if StaticPopupDialogs then
+        StaticPopupDialogs["FOREVERAH_RELOAD_AFTER_SCAN"] = StaticPopupDialogs["FOREVERAH_RELOAD_AFTER_SCAN"] or {
+            text = "%s\n\nReload your UI now to save this scan for upload and load the latest community prices?",
+            button1 = "Reload Now",
+            button2 = "Later",
+            OnAccept = function()
+                if ReloadUI then
+                    ReloadUI()
+                end
+            end,
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            preferredIndex = 3,
+        }
+    end
+    if StaticPopup_Show then
+        local summary = string.format(
+            "|cff38bdf8ForeverAH|r scan complete for |cffffd100%s|r (%d items).",
+            tostring(market or self:GetMarketKey()),
+            tonumber(uniqueItems) or 0
+        )
+        StaticPopup_Show("FOREVERAH_RELOAD_AFTER_SCAN", summary)
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1013,26 +1060,75 @@ end
 -- Price High Alert Engine
 -- ---------------------------------------------------------------------------
 
+function FAH:GetSetting(key)
+    if key == "autoScan" then return self:IsAutoScanEnabled() end
+    if key == "autoOpen" then return self:IsAutoOpenEnabled() end
+    if ForeverAHDB and ForeverAHDB.settings and ForeverAHDB.settings[key] ~= nil then
+        return ForeverAHDB.settings[key]
+    end
+    if key == "showTooltips" or key == "alertBanner" or key == "alertSound" or key == "alertChat" then
+        return true
+    end
+    return false
+end
+
+function FAH:SetSetting(key, value)
+    if key == "autoScan" then
+        self:SetAutoScanEnabled(value)
+        return
+    elseif key == "autoOpen" then
+        self:SetAutoOpenEnabled(value)
+        return
+    end
+    ForeverAHDB = ForeverAHDB or {}
+    ForeverAHDB.settings = ForeverAHDB.settings or {}
+    ForeverAHDB.settings[key] = value and true or false
+    self:NotifyUIUpdate("settings_changed")
+end
+
+function FAH:ResetSettings()
+    ForeverAHDB = ForeverAHDB or {}
+    ForeverAHDB.autoScan = false
+    ForeverAHDB.autoOpen = true
+    ForeverAHDB.rulesetOverride = nil
+    ForeverAHDB.settings = {
+        showTooltips = true,
+        alertBanner = true,
+        alertSound = true,
+        alertChat = true,
+        promptReloadAfterScan = true,
+    }
+    self.currentMarket = nil
+    self:DetectMarketKey()
+    self:InvalidateItemListCache()
+    self:Print("Options reset to defaults.")
+    self:NotifyUIUpdate("settings_changed")
+end
+
 function FAH:FirePriceAlert(itemName, currentPrice, triggeredLabels, sourceLabel)
     local joined = table.concat(triggeredLabels, ", ")
     local priceStr = self:FormatMoney(currentPrice)
     local plainPrice = self:FormatMoneyPlain(currentPrice)
 
-    local chatMsg = string.format(
-        "|cffff4444PRICE HIGH ALERT (%s):|r |cffffd100%s|r hit |cff4ade80%s|r! Current: %s",
-        sourceLabel, itemName, joined, priceStr
-    )
-    self:Print(chatMsg)
-
-    local bannerMsg = string.format(
-        "ForeverAH: %s hit %s! (%s)",
-        itemName, joined, plainPrice
-    )
-    if RaidNotice_AddMessage and RaidWarningFrame and ChatTypeInfo and ChatTypeInfo["RAID_WARNING"] then
-        RaidNotice_AddMessage(RaidWarningFrame, bannerMsg, ChatTypeInfo["RAID_WARNING"])
+    if self:GetSetting("alertChat") then
+        local chatMsg = string.format(
+            "|cffff4444PRICE HIGH ALERT (%s):|r |cffffd100%s|r hit |cff4ade80%s|r! Current: %s",
+            sourceLabel, itemName, joined, priceStr
+        )
+        self:Print(chatMsg)
     end
 
-    if PlaySound then
+    if self:GetSetting("alertBanner") then
+        local bannerMsg = string.format(
+            "ForeverAH: %s hit %s! (%s)",
+            itemName, joined, plainPrice
+        )
+        if RaidNotice_AddMessage and RaidWarningFrame and ChatTypeInfo and ChatTypeInfo["RAID_WARNING"] then
+            RaidNotice_AddMessage(RaidWarningFrame, bannerMsg, ChatTypeInfo["RAID_WARNING"])
+        end
+    end
+
+    if self:GetSetting("alertSound") and PlaySound then
         PlaySound(self.RAID_WARNING_SOUND, "Master")
     end
 end
@@ -1130,6 +1226,7 @@ end
 
 local function appendTooltipLines(tooltip, itemID)
     if not tooltip or not itemID then return end
+    if not FAH:GetSetting("showTooltips") then return end
     if tooltip.ForeverAH_LastItemID == itemID and tooltip.ForeverAH_LastTime == GetTime() then
         return
     end
@@ -1297,6 +1394,10 @@ SlashCmdList["FOREVERAH"] = function(msg)
         if FAH.ToggleWatchlistWindow then
             FAH:ToggleWatchlistWindow()
         end
+    elseif cmd == "options" or cmd == "config" or cmd == "settings" then
+        if FAH.OpenOptionsPanel then
+            FAH:OpenOptionsPanel()
+        end
     elseif cmd == "status" then
         local market = FAH:GetMarketKey()
         local shared = FAH:GetSharedMarketData(market)
@@ -1310,6 +1411,6 @@ SlashCmdList["FOREVERAH"] = function(msg)
             FAH.VERSION, market, #items, sharedAge, autoTxt, openTxt, rem
         ))
     else
-        FAH:Print("Commands: |cffffd100/fah|r (browser), |cffffd100/fah scan|r, |cffffd100/fah autoscan|r, |cffffd100/fah autoopen|r, |cffffd100/fah watch|r, |cffffd100/fah ruleset|r, |cffffd100/fah status|r")
+        FAH:Print("Commands: |cffffd100/fah|r (browser), |cffffd100/fah scan|r, |cffffd100/fah autoscan|r, |cffffd100/fah autoopen|r, |cffffd100/fah watch|r, |cffffd100/fah options|r, |cffffd100/fah ruleset|r, |cffffd100/fah status|r")
     end
 end

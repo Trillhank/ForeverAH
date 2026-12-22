@@ -48,6 +48,7 @@ SAVED_VARS_PATH = r"C:\Program Files (x86)\World of Warcraft\_forever_\WTF\Accou
 SHARED_DATA_LUA = r"C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\ForeverAH\SharedData.lua"
 API_BASE = "https://thompson-gloves-lots-clearance.trycloudflare.com"
 POLL_SECONDS = 30
+MAX_SERIES_POINTS = 20
 # =============================================================================
 
 STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -718,7 +719,16 @@ def _format_stat_lua(stat: Optional[Dict[str, Any]]) -> Optional[str]:
     hi = stat.get("high")
     if mn is None or av is None or hi is None:
         return None
-    return f"{{ min = {int(mn)}, avg = {int(av)}, high = {int(hi)} }}"
+    return f"{{min={int(mn)},avg={int(av)},high={int(hi)}}}"
+
+
+def _downsample_series_points(series: List[Dict[str, Any]], max_points: int = MAX_SERIES_POINTS) -> List[Dict[str, Any]]:
+    valid = [pt for pt in series if isinstance(pt, dict) and "t" in pt and "p" in pt]
+    n = len(valid)
+    if n <= max_points or max_points <= 1:
+        return valid[-max_points:] if max_points > 0 else []
+    idxs = [round(i * (n - 1) / (max_points - 1)) for i in range(max_points)]
+    return [valid[i] for i in idxs]
 
 
 def render_shared_data_lua(markets_data: Dict[str, Dict[str, Any]]) -> str:
@@ -761,27 +771,26 @@ def render_shared_data_lua(markets_data: Dict[str, Dict[str, Any]]) -> str:
             fields: List[str] = []
             name = item_data.get("name")
             if name:
-                fields.append(f"n = {lua_quote(str(name))}")
-            fields.append(f"c = {int(item_data.get('current') or 0)}")
-            fields.append(f"q = {int(item_data.get('qty') or 0)}")
-            fields.append(f"ts = {int(item_data.get('ts') or mkt_updated)}")
+                fields.append(f"n={lua_quote(str(name))}")
+            fields.append(f"c={int(item_data.get('current') or 0)}")
+            fields.append(f"q={int(item_data.get('qty') or 0)}")
+            fields.append(f"ts={int(item_data.get('ts') or mkt_updated)}")
 
             for key in ("h24", "d7", "d30"):
                 stat_lua = _format_stat_lua(item_data.get(key))
                 if stat_lua:
-                    fields.append(f"{key} = {stat_lua}")
+                    fields.append(f"{key}={stat_lua}")
 
             series = item_data.get("series") or []
             if isinstance(series, list) and series:
                 pts = [
-                    f"{{ t = {int(pt['t'])}, p = {int(pt['p'])} }}"
-                    for pt in series
-                    if isinstance(pt, dict) and "t" in pt and "p" in pt
+                    f"{{t={int(pt['t'])},p={int(pt['p'])}}}"
+                    for pt in _downsample_series_points(series, MAX_SERIES_POINTS)
                 ]
                 if pts:
-                    fields.append("series = { " + ", ".join(pts) + " }")
+                    fields.append("series={" + ",".join(pts) + "}")
 
-            lines.append(f"                [{item_id}] = {{ " + ", ".join(fields) + " },")
+            lines.append(f"[{item_id}]={{" + ",".join(fields) + "},")
 
         lines.append("            },")
         lines.append("        },")
@@ -929,6 +938,7 @@ def upload_pending_scans(
     api_base: str,
     state: AgentState,
     session: requests.Session,
+    username: str = "",
 ) -> Tuple[int, bool]:
     pending = _iter_lua_sequence(db.get("pendingScans"))
     uploaded_count = 0
@@ -973,9 +983,14 @@ def upload_pending_scans(
             continue
 
         url = f"{api_base.rstrip('/')}/api/upload"
-        payload = {"market": str(market), "ts": int(ts), "items": items_list}
+        payload: Dict[str, Any] = {"market": str(market), "ts": int(ts), "items": items_list}
+        req_headers: Dict[str, str] = {}
+        clean_user = username.strip()[:64] if username else ""
+        if clean_user:
+            payload["username"] = clean_user
+            req_headers["X-ForeverAH-User"] = clean_user
         try:
-            resp = session.post(url, json=payload, timeout=20)
+            resp = session.post(url, json=payload, headers=req_headers, timeout=20)
             if resp.status_code == 400:
                 # Permanent rejection (e.g., scan timestamp older than server's 30m window):
                 # mark skipped so we don't retry forever and trip rate limits.
@@ -1008,10 +1023,14 @@ def sync_once(
     state: AgentState,
     session: Optional[requests.Session] = None,
     notify_fn: Callable[[str, str], Any] = send_desktop_toast,
+    market_cache: Optional[Dict[str, Dict[str, Any]]] = None,
+    force_refresh: bool = False,
+    username: str = "",
 ) -> Dict[str, Any]:
     http = session or requests.Session()
+    cache = market_cache if market_cache is not None else {}
 
-    api_ok, health_detail = check_api_health(api_base, session=http)
+    api_ok, health_detail = check_api_health(api_base, session=http, timeout=10.0)
     if not api_ok:
         log.warning("ForeverAH API server is offline at %s (%s)", api_base, health_detail)
         return {
@@ -1020,6 +1039,7 @@ def sync_once(
             "error": health_detail,
             "uploaded": 0,
             "markets_synced": 0,
+            "written": False,
             "alerts": [],
         }
 
@@ -1030,22 +1050,49 @@ def sync_once(
             "api_online": True,
             "uploaded": 0,
             "markets_synced": 0,
+            "written": False,
             "alerts": [],
         }
 
-    uploaded, upload_err = upload_pending_scans(db, api_base, state, http)
+    uploaded, upload_err = upload_pending_scans(db, api_base, state, http, username=username)
     markets = discover_markets(db)
 
     fetched: Dict[str, Dict[str, Any]] = {}
     all_alerts: List[Dict[str, Any]] = []
     fetch_err = False
+    any_changed = False
+    file_missing = not shared_data_path.exists()
 
     for market in markets:
         url = f"{api_base.rstrip('/')}/api/prices/{quote(market, safe='')}"
+        entry = cache.get(market) or {}
+        req_headers: Dict[str, str] = {}
+        params: Dict[str, Any] = {}
+        if not force_refresh and not file_missing:
+            prev_ts = int(entry.get("updatedAt") or 0)
+            if prev_ts > 0:
+                params["since"] = prev_ts
+            prev_etag = entry.get("etag")
+            if prev_etag:
+                req_headers["If-None-Match"] = str(prev_etag)
         try:
-            resp = http.get(url, timeout=20)
+            resp = http.get(url, headers=req_headers, params=params, timeout=25)
+            if resp.status_code == 304:
+                cached_data = entry.get("data")
+                if isinstance(cached_data, dict):
+                    fetched[market] = cached_data
+                continue
             resp.raise_for_status()
             data = resp.json()
+            new_ts = int(data.get("updatedAt") or 0)
+            old_ts = int(entry.get("updatedAt") or 0)
+            if new_ts != old_ts or "data" not in entry or force_refresh or file_missing:
+                any_changed = True
+            cache[market] = {
+                "updatedAt": new_ts,
+                "etag": resp.headers.get("ETag"),
+                "data": data,
+            }
             fetched[market] = data
             alerts = check_cross_user_alerts(db, market, data, state, notify_fn=notify_fn)
             all_alerts.extend(alerts)
@@ -1053,9 +1100,11 @@ def sync_once(
             fetch_err = True
             log.error("Failed fetching community prices for %s from %s: %s", market, url, exc)
 
-    if fetched:
+    wrote_file = False
+    if fetched and (any_changed or force_refresh or file_missing):
         lua_source = render_shared_data_lua(fetched)
         write_shared_data_atomic(shared_data_path, lua_source)
+        wrote_file = True
         log.info(
             "Wrote SharedData.lua (%d market(s), %d bytes) -> %s",
             len(fetched),
@@ -1069,6 +1118,7 @@ def sync_once(
         "api_online": True,
         "uploaded": uploaded,
         "markets_synced": len(fetched),
+        "written": wrote_file,
         "alerts": all_alerts,
     }
 
@@ -1088,6 +1138,7 @@ class ForeverAHTrayApp:
         poll_seconds: int,
         config_path: Path,
         state: AgentState,
+        username: str = "",
     ) -> None:
         self.lock = threading.Lock()
         self.sv_path = sv_path
@@ -1096,10 +1147,13 @@ class ForeverAHTrayApp:
         self.poll_seconds = max(5, poll_seconds)
         self.config_path = config_path
         self.state = state
+        self.username = username.strip()[:64]
 
         self.stop_event = threading.Event()
         self.wake_event = threading.Event()
         self.session = requests.Session()
+        self._market_cache: Dict[str, Dict[str, Any]] = {}
+        self._manual_sync_requested = False
 
         self.api_online: Optional[bool] = None
         self.status_line = "Starting..."
@@ -1135,6 +1189,10 @@ class ForeverAHTrayApp:
             sv = self.sv_path
             sd = self.sd_path
             api = self.api_base
+            user = self.username
+
+        manual = self._manual_sync_requested
+        self._manual_sync_requested = False
 
         self._update_tray_visuals("syncing")
         result = sync_once(
@@ -1144,6 +1202,9 @@ class ForeverAHTrayApp:
             state=self.state,
             session=self.session,
             notify_fn=self._notify,
+            market_cache=self._market_cache,
+            force_refresh=manual,
+            username=user,
         )
 
         prev_online = self.api_online
@@ -1174,7 +1235,12 @@ class ForeverAHTrayApp:
             self._update_tray_visuals("waiting")
         else:
             mkts = result.get("markets_synced", 0)
-            self.status_line = f"Synced {mkts} market(s) at {now_clock}"
+            if result.get("written"):
+                self.status_line = f"Synced {mkts} market(s) at {now_clock}"
+            elif mkts > 0:
+                self.status_line = f"Up to date ({mkts} market(s)) at {now_clock}"
+            else:
+                self.status_line = f"No market data yet at {now_clock}"
             self._update_tray_visuals("online")
 
     def _poll_loop(self) -> None:
@@ -1191,7 +1257,41 @@ class ForeverAHTrayApp:
 
     def _on_sync_now(self, _icon=None, _item=None) -> None:
         log.info("Manual sync requested from system tray.")
+        self._manual_sync_requested = True
         self.wake_event.set()
+
+    def _on_set_username(self, _icon=None, _item=None) -> None:
+        def _worker() -> None:
+            tk_root = _init_tk_root()
+            try:
+                if tk_root is None:
+                    return
+                from tkinter import simpledialog
+
+                with self.lock:
+                    cur = self.username
+                val = simpledialog.askstring(
+                    "ForeverAH Username",
+                    "Enter your username (shown in backend upload logs):",
+                    initialvalue=cur,
+                    parent=tk_root,
+                )
+                if val and val.strip():
+                    clean = val.strip()[:64]
+                    with self.lock:
+                        self.username = clean
+                    cfg = load_config(self.config_path)
+                    cfg["username"] = clean
+                    save_config(self.config_path, cfg)
+                    log.info("Username updated to: %s", clean)
+            finally:
+                if tk_root is not None:
+                    try:
+                        tk_root.destroy()
+                    except Exception:
+                        pass
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _on_reconfigure(self, _icon=None, _item=None) -> None:
         def _worker() -> None:
@@ -1401,6 +1501,7 @@ class ForeverAHTrayApp:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Sync Now", self._on_sync_now),
             pystray.MenuItem("View Status & Logs", self._on_view_logs, default=True),
+            pystray.MenuItem("Set Username...", self._on_set_username),
             pystray.MenuItem("Change WoW Folder / Account...", self._on_reconfigure),
             pystray.MenuItem("Open Config & Log Folder", self._on_open_folder),
             pystray.Menu.SEPARATOR,
@@ -1431,12 +1532,22 @@ def run_console_loop(
     api_base: str,
     poll_seconds: int,
     state: AgentState,
+    username: str = "",
 ) -> None:
     session = requests.Session()
+    market_cache: Dict[str, Dict[str, Any]] = {}
     prev_online: Optional[bool] = None
     try:
         while True:
-            result = sync_once(sv_path, sd_path, api_base, state, session=session)
+            result = sync_once(
+                sv_path,
+                sd_path,
+                api_base,
+                state,
+                session=session,
+                market_cache=market_cache,
+                username=username,
+            )
             now_online = bool(result.get("api_online"))
             if not now_online and prev_online is not False:
                 send_desktop_toast(
@@ -1467,6 +1578,7 @@ def main() -> None:
     parser.add_argument("--saved-vars", default=None, help="Override SavedVariables\\ForeverAH.lua path")
     parser.add_argument("--shared-data", default=None, help="Override AddOns\\ForeverAH\\SharedData.lua path")
     parser.add_argument("--api-base", default=None, help="Override central API base URL")
+    parser.add_argument("--username", default=None, help="Username sent with uploads for backend logs")
     parser.add_argument("--poll-seconds", type=int, default=None, help="Override poll interval in seconds")
     parser.add_argument("--state-file", default=str(default_state_path()))
     parser.add_argument("--once", action="store_true", help="Run a single sync cycle and exit")
@@ -1510,17 +1622,24 @@ def main() -> None:
         or config.get("poll_seconds")
         or POLL_SECONDS
     )
+    username = str(
+        args.username
+        or os.environ.get("FOREVERAH_USERNAME")
+        or config.get("username")
+        or ""
+    ).strip()[:64]
 
     state = AgentState(Path(args.state_file))
 
     log.info("Starting ForeverAH Sync Companion")
+    log.info("  Username:       %s", username or "(not set)")
     log.info("  SavedVariables: %s", sv_path)
     log.info("  SharedData.lua: %s", sd_path)
     log.info("  API Base:       %s", api_base)
     log.info("  Poll Interval:  %ds", poll_seconds)
 
     if args.once:
-        sync_once(sv_path, sd_path, api_base, state)
+        sync_once(sv_path, sd_path, api_base, state, username=username)
         return
 
     if not args.no_tray and pystray is not None and Image is not None:
@@ -1531,10 +1650,11 @@ def main() -> None:
             poll_seconds=poll_seconds,
             config_path=config_path,
             state=state,
+            username=username,
         )
         tray_app.run()
     else:
-        run_console_loop(sv_path, sd_path, api_base, poll_seconds, state)
+        run_console_loop(sv_path, sd_path, api_base, poll_seconds, state, username=username)
 
 
 if __name__ == "__main__":

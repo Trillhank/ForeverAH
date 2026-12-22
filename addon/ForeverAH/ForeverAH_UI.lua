@@ -752,6 +752,15 @@ local function buildMainWindow()
     local closeBtn = createButton(header, 24, 24, "X", function() f:Hide() end)
     closeBtn:SetPoint("RIGHT", -6, 0)
 
+    local optionsBtn = createButton(header, 64, 24, "Options", function()
+        FAH:OpenOptionsPanel()
+    end)
+    optionsBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
+    f.optionsBtn = optionsBtn
+
+    marketBadge:ClearAllPoints()
+    marketBadge:SetPoint("RIGHT", optionsBtn, "LEFT", -10, 0)
+
     -- Top Control Bar (Search, Scan AH, Price Monitor)
     local topBar = CreateFrame("Frame", nil, f, "BackdropTemplate")
     topBar:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, 1)
@@ -1318,6 +1327,174 @@ local function buildWatchlistWindow()
 end
 
 -- ---------------------------------------------------------------------------
+-- Options Panel (WoW Options -> AddOns -> ForeverAH & /fah options)
+-- ---------------------------------------------------------------------------
+
+local optionsPanel = nil
+local optionsCategory = nil
+
+local function buildOptionsPanel()
+    local panel = CreateFrame("Frame", "ForeverAHOptionsPanel", UIParent)
+    panel.name = "ForeverAH"
+    panel:Hide()
+
+    local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText(string.format("|cff38bdf8ForeverAH|r Settings |cff94a3b8v%s|r", FAH.VERSION or "2.0.0"))
+
+    local subtitle = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
+    subtitle:SetTextColor(COLORS.textMuted[1], COLORS.textMuted[2], COLORS.textMuted[3])
+    subtitle:SetText("Configure Auction House behavior, tooltip display, price-high alerts, and market ruleset.")
+
+    local statusText = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    statusText:SetPoint("TOPLEFT", subtitle, "BOTTOMLEFT", 0, -10)
+    panel.statusText = statusText
+
+    -- General Section
+    local genHeader = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    genHeader:SetPoint("TOPLEFT", statusText, "BOTTOMLEFT", 0, -18)
+    genHeader:SetText("General")
+
+    local function makeOptionCheckbox(anchor, yOff, label, settingKey)
+        local cb = createDarkCheckbox(panel, label, function(val)
+            FAH:SetSetting(settingKey, val)
+        end)
+        cb:SetSize(420, 22)
+        cb:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, yOff)
+        cb.settingKey = settingKey
+        return cb
+    end
+
+    local cbAutoOpen = makeOptionCheckbox(genHeader, -8, "Auto-open Market Browser when opening the Auction House", "autoOpen")
+    local cbAutoScan = makeOptionCheckbox(cbAutoOpen, -6, "Auto-scan full Auction House on open (may conflict with Auctionator/TSM)", "autoScan")
+    local cbTooltips = makeOptionCheckbox(cbAutoScan, -6, "Show 24h / 7d / 30d price history on item tooltips", "showTooltips")
+    local cbReloadPrompt = makeOptionCheckbox(cbTooltips, -6, "Prompt to /reload UI after a full Auction House scan completes", "promptReloadAfterScan")
+
+    -- Alerts Section
+    local alertHeader = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    alertHeader:SetPoint("TOPLEFT", cbReloadPrompt, "BOTTOMLEFT", 0, -20)
+    alertHeader:SetText("Watchlist Price-High Alerts")
+
+    local cbBanner = makeOptionCheckbox(alertHeader, -8, "Show Raid Warning banner on price high", "alertBanner")
+    local cbSound = makeOptionCheckbox(cbBanner, -6, "Play Raid Warning sound (8959) on price high", "alertSound")
+    local cbChat = makeOptionCheckbox(cbSound, -6, "Print price high alert message in chat", "alertChat")
+
+    panel.checkboxes = { cbAutoOpen, cbAutoScan, cbTooltips, cbReloadPrompt, cbBanner, cbSound, cbChat }
+
+    -- Ruleset Override Section
+    local rsHeader = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    rsHeader:SetPoint("TOPLEFT", cbChat, "BOTTOMLEFT", 0, -20)
+    rsHeader:SetText("Market Ruleset Override")
+
+    local rsDesc = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    rsDesc:SetPoint("TOPLEFT", rsHeader, "BOTTOMLEFT", 0, -4)
+    rsDesc:SetText("Auto-detection works for most servers. Use an override if /fah status shows the wrong ruleset.")
+
+    local rulesetButtons = {}
+    local rulesets = {
+        { label = "Auto", value = nil },
+        { label = "PvP", value = "PvP" },
+        { label = "Normal", value = "Normal" },
+        { label = "Roleplay", value = "Roleplay" },
+        { label = "RP-PvP", value = "RoleplayPvP" },
+        { label = "Hardcore", value = "Hardcore" },
+    }
+    local prevBtn = nil
+    for i = 1, #rulesets do
+        local spec = rulesets[i]
+        local btn = createButton(panel, 76, 24, spec.label, function()
+            ForeverAHDB = ForeverAHDB or {}
+            ForeverAHDB.rulesetOverride = spec.value
+            FAH.currentMarket = nil
+            local mkt = FAH:DetectMarketKey()
+            FAH:InvalidateItemListCache()
+            FAH:Print("Market set to |cffffd100" .. mkt .. "|r" .. (spec.value and " (run /reload to sync)" or " (auto-detect)"))
+            panel:RefreshControls()
+            FAH:NotifyUIUpdate("settings_changed")
+        end)
+        if not prevBtn then
+            btn:SetPoint("TOPLEFT", rsDesc, "BOTTOMLEFT", 0, -10)
+        else
+            btn:SetPoint("LEFT", prevBtn, "RIGHT", 6, 0)
+        end
+        btn.rulesetValue = spec.value
+        rulesetButtons[#rulesetButtons + 1] = btn
+        prevBtn = btn
+    end
+    panel.rulesetButtons = rulesetButtons
+
+    -- Bottom Action Buttons
+    local openBrowserBtn = createButton(panel, 130, 26, "Open Browser", function()
+        FAH:ShowMainWindow()
+    end)
+    openBrowserBtn:SetPoint("TOPLEFT", rulesetButtons[1], "BOTTOMLEFT", 0, -24)
+
+    local openWatchBtn = createButton(panel, 130, 26, "Open Watchlist", function()
+        FAH:ToggleWatchlistWindow()
+    end)
+    openWatchBtn:SetPoint("LEFT", openBrowserBtn, "RIGHT", 8, 0)
+
+    local resetBtn = createButton(panel, 130, 26, "Reset Defaults", function()
+        FAH:ResetSettings()
+        panel:RefreshControls()
+    end)
+    resetBtn:SetPoint("LEFT", openWatchBtn, "RIGHT", 8, 0)
+
+    function panel:RefreshControls()
+        local market = FAH:GetMarketKey()
+        local shared = FAH:GetSharedMarketData(market)
+        local syncStr = (shared and shared.updatedAt and shared.updatedAt > 0)
+            and FAH:FormatAge(shared.updatedAt)
+            or "Not loaded"
+        self.statusText:SetText(string.format(
+            "Active Market: |cffffd100%s|r   |   Community Sync: |cff38bdf8%s|r",
+            market, syncStr
+        ))
+
+        for i = 1, #self.checkboxes do
+            local cb = self.checkboxes[i]
+            cb:SetCheckedState(FAH:GetSetting(cb.settingKey))
+        end
+
+        local curOverride = ForeverAHDB and ForeverAHDB.rulesetOverride or nil
+        for i = 1, #self.rulesetButtons do
+            local b = self.rulesetButtons[i]
+            b:SetActive(b.rulesetValue == curOverride)
+        end
+    end
+
+    panel:SetScript("OnShow", function(self)
+        self:RefreshControls()
+    end)
+
+    -- Register inside WoW's Options -> AddOns -> ForeverAH (modern Settings API + classic fallback)
+    if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
+        local category = Settings.RegisterCanvasLayoutCategory(panel, "ForeverAH")
+        category.ID = "ForeverAH"
+        Settings.RegisterAddOnCategory(category)
+        optionsCategory = category
+    elseif InterfaceOptions_AddCategory then
+        InterfaceOptions_AddCategory(panel)
+    end
+
+    return panel
+end
+
+function FAH:OpenOptionsPanel()
+    if not optionsPanel then
+        optionsPanel = buildOptionsPanel()
+    end
+    optionsPanel:RefreshControls()
+    if Settings and Settings.OpenToCategory and optionsCategory then
+        Settings.OpenToCategory(optionsCategory:GetID())
+    elseif InterfaceOptionsFrame_OpenToCategory then
+        InterfaceOptionsFrame_OpenToCategory(optionsPanel)
+        InterfaceOptionsFrame_OpenToCategory(optionsPanel)
+    end
+end
+
+-- ---------------------------------------------------------------------------
 -- Public UI API
 -- ---------------------------------------------------------------------------
 
@@ -1345,6 +1522,9 @@ function FAH:InitUI()
     if not watchFrame then
         watchFrame = buildWatchlistWindow()
     end
+    if not optionsPanel then
+        optionsPanel = buildOptionsPanel()
+    end
 
     self:RegisterUICallback(function(reason)
         if reason == "scan_progress" or reason == "scan_start" or reason == "scan_end" then
@@ -1352,6 +1532,9 @@ function FAH:InitUI()
                 updateScanButtonText()
             end
             return
+        end
+        if reason == "settings_changed" and optionsPanel and optionsPanel:IsShown() then
+            optionsPanel:RefreshControls()
         end
         if reason == "live_price_update" then
             if mainFrame and mainFrame:IsShown() then

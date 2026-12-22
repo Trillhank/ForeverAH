@@ -14,6 +14,10 @@ foreverah_sync.log
 companion/foreverah_config.json
 companion/foreverah_agent_state.json
 companion/foreverah_sync.log
+companion_v2/foreverah_config.json
+companion_v2/foreverah_agent_state.json
+companion_v2/foreverah_sync.log
+*.log
 
 # Build outputs & packaged binaries/archives
 companion/build/
